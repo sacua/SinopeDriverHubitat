@@ -57,19 +57,19 @@ import groovy.transform.Field
 
 //-- Installation ----------------------------------------------------------------------------------------
 def installed() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def initialize() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def updated() {
-    logInfo('updated() : running configure()')
+    logInfo('updated(): running configure()')
     if (!state.updatedLastRanAt || now() >= state.updatedLastRanAt + 5000) {
         state.updatedLastRanAt = now()
         configure()
@@ -78,13 +78,13 @@ def updated() {
 }
 
 def uninstalled() {
-    logInfo('uninstalled() : unscheduling')
+    logInfo('uninstalled(): unscheduling')
     try {
         unschedule()
     }
     catch (errMsg)
     {
-        logError("${device.displayName} : uninstalled() - unschedule() threw an exception : ${errMsg}")
+        logError("${device.displayName}: uninstalled() - unschedule() threw an exception: ${errMsg}")
     }
 }
 
@@ -560,11 +560,11 @@ def resetMonthlyEnergy() {
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
+    localCostPerKwh = energyPrice as float
 
     if (state.monthlyEnergy == null) {
         state.monthlyEnergy = 0 as BigInteger
     }
-    localCostPerKwh = energyPrice as float
     float monthlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.monthlyEnergy) / 1000)
     float monthlyCost = roundTwoPlaces(monthlyEnergy * localCostPerKwh / 100)
     state.lastMonthEnergy = device.currentValue('monthlyEnergy')
@@ -583,11 +583,11 @@ def resetYearlyEnergy() {
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
+    localCostPerKwh = energyPrice as float
 
     if (state.yearlyEnergy == null) {
         state.yearlyEnergy = 0 as BigInteger
     }
-    localCostPerKwh = energyPrice as float
     float yearlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.yearlyEnergy) / 1000)
     float yearlyCost = roundTwoPlaces(yearlyEnergy * localCostPerKwh / 100)
     state.lastYearEnergy = device.currentValue('yearlyEnergy')
@@ -792,7 +792,7 @@ def lock() {
 def deviceNotification(text) {
     if (text != null) {
         double outdoorTemp = text.toDouble()
-        def updateDescriptionText = "Received outdoor temperature report : ${outdoorTemp} ${getTemperatureScale()}"
+        def updateDescriptionText = "Received outdoor temperature report: ${outdoorTemp} ${getTemperatureScale()}"
         sendEvent(name: 'outdoorTemp', value: outdoorTemp, unit: getTemperatureScale(), descriptionText: updateDescriptionText)
         logInfo(updateDescriptionText)
 
