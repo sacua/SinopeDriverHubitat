@@ -33,6 +33,8 @@
  * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
  * v2.3.1 BacklightModes fix for G2 (2026-09-20)
  * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ *
+ *        fix up erroneous comparison where assignment was intended.
  */
 
 metadata
@@ -203,7 +205,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')
