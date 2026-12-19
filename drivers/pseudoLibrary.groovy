@@ -18,8 +18,7 @@
  * v1.2.0 Add min and max heating setpoint capability (2025-11-17)
  * v1.2.1 BacklightModes fix for G2 (2026-09-20)
  * v1.2.2 Does not re-schedule setPoint if outside of min and max setPoint (2026-11-11)
- *
- *        Rockgarden customizations:
+ * v1.3.0 Rockgarden customizations: (2026-12-19)
  *        - log temperature reading only if it has changed.
  *        - refresh outdoor temp display periodically to avoid it going blank.
  *        - improve wording of some log messages and status descriptions
@@ -527,7 +526,7 @@ def resetDailyEnergy() {
     sendEvent(name: 'yesterdayCost', value: yesterdayCost, unit: "\$")
     sendEvent(name: 'dailyEnergy', value: dailyEnergy, unit: 'kWh')
     sendEvent(name: 'dailyCost', value: dailyCost, unit: "\$")
-    logInfo "dailyEnergy: ${dailyEnergy} kWh; dailyCost: \$${dailyCost}" 
+    logInfo "dailyEnergy: ${dailyEnergy} kWh; dailyCost: \$${dailyCost}"
 
     // this is the reset;
     state.dailyEnergy = state.energyValue + state.offsetEnergy

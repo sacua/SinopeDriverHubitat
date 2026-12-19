@@ -33,6 +33,8 @@
  * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
  * v2.3.1 BacklightModes fix for G2 (2026-09-20)
  * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ * v2.4.0 Fix up erroneous comparison where assignment was intended and Library fix v.1.3.0 (2026-12-19)
+ *
  */
 
 metadata {
@@ -195,7 +197,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')
@@ -309,8 +311,7 @@ def off() {
  * v1.2.0 Add min and max heating setpoint capability (2025-11-17)
  * v1.2.1 BacklightModes fix for G2 (2026-09-20)
  * v1.2.2 Does not re-schedule setPoint if outside of min and max setPoint (2026-11-11)
- *
- *        Rockgarden customizations:
+ * v1.3.0 Rockgarden customizations: (2026-12-19)
  *        - log temperature reading only if it has changed.
  *        - refresh outdoor temp display periodically to avoid it going blank.
  *        - improve wording of some log messages and status descriptions
@@ -326,6 +327,7 @@ def off() {
  *        - Setpoint(): retry once a minute rather than every 30 seconds, give up
  *          after five attempts, and log a warning when giving up.  This avoids
  *          retrying indefinitely on a device that has left the mesh.
+ *        - adjust reset of periodic cost calculations to after they've been logged.
  */
 
 // Constants
@@ -347,19 +349,19 @@ import groovy.transform.Field
 
 //-- Installation ----------------------------------------------------------------------------------------
 def installed() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def initialize() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def updated() {
-    logInfo('updated() : running configure()')
+    logInfo('updated(): running configure()')
     if (!state.updatedLastRanAt || now() >= state.updatedLastRanAt + 5000) {
         state.updatedLastRanAt = now()
         configure()
@@ -368,13 +370,13 @@ def updated() {
 }
 
 def uninstalled() {
-    logInfo('uninstalled() : unscheduling')
+    logInfo('uninstalled(): unscheduling')
     try {
         unschedule()
     }
     catch (errMsg)
     {
-        logError("${device.displayName} : uninstalled() - unschedule() threw an exception : ${errMsg}")
+        logError("${device.displayName}: uninstalled() - unschedule() threw an exception: ${errMsg}")
     }
 }
 
@@ -801,11 +803,14 @@ def resetEnergyOffset(text) {
 }
 
 def resetDailyEnergy() {
-    state.dailyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.dailyEnergy == null) {
+        state.dailyEnergy = 0 as BigInteger
+    }
     float dailyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.dailyEnergy) / 1000)
     float dailyCost = roundTwoPlaces(dailyEnergy * localCostPerKwh / 100)
     state.yesterdayEnergy = device.currentValue('dailyEnergy')
@@ -814,15 +819,21 @@ def resetDailyEnergy() {
     sendEvent(name: 'yesterdayCost', value: yesterdayCost, unit: "\$")
     sendEvent(name: 'dailyEnergy', value: dailyEnergy, unit: 'kWh')
     sendEvent(name: 'dailyCost', value: dailyCost, unit: "\$")
-    logInfo "dailyEnergy: ${dailyEnergy} kWh; dailyCost: \$${dailyCost}" 
+    logInfo "dailyEnergy: ${dailyEnergy} kWh; dailyCost: \$${dailyCost}"
+
+    // this is the reset;
+    state.dailyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetWeeklyEnergy() {
-    state.weeklyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.weeklyEnergy == null) {
+        state.weeklyEnergy = 0 as BigInteger
+    }
     float weeklyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.weeklyEnergy) / 1000)
     float weeklyCost = roundTwoPlaces(weeklyEnergy * localCostPerKwh / 100)
     state.lastWeekEnergy = device.currentValue('weeklyEnergy')
@@ -832,14 +843,20 @@ def resetWeeklyEnergy() {
     sendEvent(name: 'weeklyEnergy', value: weeklyEnergy, unit: 'kWh')
     sendEvent(name: 'weeklyCost', value: weeklyCost, unit: "\$")
     logInfo "weeklyEnergy: ${weeklyEnergy} kWh; weeklyCost: \$${weeklyCost}"
+
+    // this is the reset;
+    state.weeklyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetMonthlyEnergy() {
-    state.monthlyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.monthlyEnergy == null) {
+        state.monthlyEnergy = 0 as BigInteger
+    }
     float monthlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.monthlyEnergy) / 1000)
     float monthlyCost = roundTwoPlaces(monthlyEnergy * localCostPerKwh / 100)
     state.lastMonthEnergy = device.currentValue('monthlyEnergy')
@@ -849,14 +866,20 @@ def resetMonthlyEnergy() {
     sendEvent(name: 'monthlyEnergy', value: monthlyEnergy, unit: 'kWh')
     sendEvent(name: 'monthlyCost', value: monthlyCost, unit: "\$")
     logInfo "monthlyEnergy: ${monthlyEnergy} kWh; monthlyCost: \$${monthlyCost}"
+
+    // this is the reset;
+    state.monthlyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetYearlyEnergy() {
-    state.yearlyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.yearlyEnergy == null) {
+        state.yearlyEnergy = 0 as BigInteger
+    }
     float yearlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.yearlyEnergy) / 1000)
     float yearlyCost = roundTwoPlaces(yearlyEnergy * localCostPerKwh / 100)
     state.lastYearEnergy = device.currentValue('yearlyEnergy')
@@ -866,6 +889,9 @@ def resetYearlyEnergy() {
     sendEvent(name: 'yearlyEnergy', value: yearlyEnergy, unit: 'kWh')
     sendEvent(name: 'yearlyCost', value: yearlyCost, unit: "\$")
     logInfo "yearlyEnergy: ${yearlyEnergy} kWh; yearlyCost: \$${yearlyCost}"
+
+    // this is the reset; move to *after* calculation and logging
+    state.yearlyEnergy = state.energyValue + state.offsetEnergy
 }
 
 //-- Thermostat specific function-------------------------------------------------------------------------
@@ -1058,7 +1084,7 @@ def lock() {
 def deviceNotification(text) {
     if (text != null) {
         double outdoorTemp = text.toDouble()
-        def updateDescriptionText = "Received outdoor temperature report : ${outdoorTemp} ${getTemperatureScale()}"
+        def updateDescriptionText = "Received outdoor temperature report: ${outdoorTemp} ${getTemperatureScale()}"
         sendEvent(name: 'outdoorTemp', value: outdoorTemp, unit: getTemperatureScale(), descriptionText: updateDescriptionText)
         logInfo(updateDescriptionText)
 
@@ -1273,11 +1299,11 @@ private hex(value) {
 }
 
 private logInfo(message) {
-    if (infoEnable) log.info("${device.displayName} : ${message}")
+    if (infoEnable) log.info("${device.displayName}: ${message}")
 }
 
 private logDebug(message) {
-    if (debugEnable) log.debug("${device.displayName} : ${message}")
+    if (debugEnable) log.debug("${device.displayName}: ${message}")
 }
 
 private logError(message) {

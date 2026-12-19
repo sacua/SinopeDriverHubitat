@@ -19,6 +19,7 @@
  * v2.0.0 Major code cleaning - Pseudo library being used - new capabilities added (2024-11-28)
  * v2.0.1 Update fingerprint (2024-12-03)
  * v2.0.2 Update voltage reporting and library fix (2024-12-11)
+ * v2.1.0 Library fix v.1.3.0  (2026-12-19)
  */
 
 metadata
