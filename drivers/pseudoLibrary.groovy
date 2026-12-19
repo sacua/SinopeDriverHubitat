@@ -36,6 +36,7 @@
  *          retrying indefinitely on a device that has left the mesh.
  *        - adjust reset of periodic cost calculations to after they've been logged.
  * v1.3.1 Reconfigure the non re-schedule setPoint if outside of min and max setPoint (2026-12-19)
+ * v1.3.2 Move state.setPointTries = 0 into setHeatingSetpoint (2026-12-19)
  */
 
 // Constants
@@ -710,10 +711,14 @@ def setCoolingSetpoint(degrees) {
     logWarn("setCoolingSetpoint(${degrees}): is not available for this device")
 }
 
+// 2026-12-19
+// Move state.setPointTrie = 0 into this function. Avoid warn when
+// several closely space setHeatingSetpoint are sent
 def setHeatingSetpoint(preciseDegrees) {
     if (preciseDegrees != null) {
         unschedule('Setpoint')
         state.setPoint = preciseDegrees
+        state.setPointTries = 0
         runInMillis(500, 'Setpoint')
     }
 }
@@ -722,14 +727,12 @@ def setHeatingSetpoint(preciseDegrees) {
 // device that has left the mesh is not retried indefinitely.
 def Setpoint() {
     if (state.setPoint == device.currentValue('heatingSetpoint')) {
-        state.setPointTries = 0
         return
     }
 
     state.setPointTries = (state.setPointTries ?: 0) + 1
     if (state.setPointTries > constSetpointMaxTries) {
         logWarn("setHeatingSetpoint(${state.setPoint}): device did not acknowledge the new setpoint after ${constSetpointMaxTries} attempts; giving up")
-        state.setPointTries = 0
         return
     }
 
