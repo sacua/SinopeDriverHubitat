@@ -30,10 +30,15 @@
  * v2.1.0 Add DR Icon (2023-12-02)
  * v2.2.0 Add max PI heating (2024-12-06)
  * v2.2.1 Library fix (2024-12-13)
+ * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
+ * v2.3.1 BacklightModes fix for G2 (2026-09-20)
+ * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ *
+ *        fix up erroneous comparison where assignment was intended.
  */
 
 metadata {
-    definition(name: 'Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
+    definition(name: 'Sinope Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
         capability 'Thermostat'
         capability 'Configuration'
         capability 'TemperatureMeasurement'
@@ -41,6 +46,7 @@ metadata {
         capability 'Lock'
         capability 'PowerMeter'
         capability 'EnergyMeter'
+        capability 'CurrentMeter'
         capability 'VoltageMeasurement'
         capability 'Notification' // Receiving temperature notifications via RuleEngine
 
@@ -88,6 +94,8 @@ metadata {
         input name: 'prefBacklightMode', type: 'enum', title: 'Display backlight', options: ['off': 'On Demand', 'adaptive': 'Adaptive (default)', 'on': 'Always On'], defaultValue: 'adaptive', required: true
         input name: 'prefSecondTempDisplay', type: 'enum', title: 'Secondary Temp. Display', options:['auto': 'Auto (default)', 'setpoint': 'Setpoint', 'outdoor': 'Outdoor'], defaultValue: 'auto', required: true
         input name: 'prefTimeFormatParam', type: 'enum', title: 'Time Format', options:['24h', '12h AM/PM'], defaultValue: '24h', multiple: false, required: true
+        input name: 'minSetpoint', type: 'number', title: 'Minimum Setpoint', description: 'Minumum setpoint temperature in Celsius/100, 500..3600', range: '500..3600', defaultValue: 500
+        input name: 'maxSetpoint', type: 'number', title: 'Maximum Setpoint', description: 'Maximum setpoint temperature in Celsius/100, 500..3600', range: '500..3600', defaultValue: 3000
         input name: 'prefCycleLength', type: 'enum', title: 'Thermostat Cycle Length', options: ['short', 'long'], defaultValue: 'short', multiple: false, required: true
         input name: 'limitPIHeating', type: 'enum', title: 'Limit PI heating', description: 'Limit PI heating when DR Icon is on', options:[255: '100 (default)', 75: '75', 50: '50', 25: '25'], defaultValue: '255', required: true
         input name: 'tempChange', type: 'number', title: 'Temperature change', description: 'Minumum change of temperature reading to trigger report in Celsius/100, 5..50', range: '5..50', defaultValue: 50
@@ -144,11 +152,18 @@ def configure() {
     if (energyChange == null) {
         energyChange = 10 as int
     }
+    if (minSetpoint == null) {
+        minSetpoint = 500 as int
+    }
+    if (maxSetpoint == null) {
+        maxSetpoint = 3000 as int
+    }
 
     cmds += zigbee.configureReporting(0x0201, 0x0000, 0x29, 30, 580, (int) tempChange)                  // local temperature
     cmds += zigbee.configureReporting(0x0201, 0x0008, 0x20, 59, 590, (int) heatingChange)               // PI heating demand
     cmds += zigbee.configureReporting(0x0702, 0x0000, 0x25, 59, 1799, (int) energyChange)               // Energy reading
     cmds += zigbee.configureReporting(0x0B04, 0x0505, 0x29, 30, 600, 1)                                 // Voltage
+    cmds += zigbee.configureReporting(0x0B04, 0x0508, 0x29, 30, 600)                                    // Current
     cmds += zigbee.configureReporting(0x0201, 0x0012, 0x29, 15, 302, 40)                                // occupied heating setpoint
     cmds += zigbee.configureReporting(0x0204, 0x0000, 0x30, 1, 0)                                       // temperature display mode
     cmds += zigbee.configureReporting(0x0204, 0x0001, 0x30, 1, 0)                                       // keypad lockout
@@ -160,6 +175,10 @@ def configure() {
     } else {
         cmds += zigbee.writeAttribute(0x0204, 0x0000, 0x30, 1)    // Wr °F on thermostat display
     }
+
+    // Configure range of heating setpoint
+    cmds += zigbee.writeAttribute(0x0201, 0x0015, 0x29, (int) minSetpoint) // Write min Heat Setpoint
+    cmds += zigbee.writeAttribute(0x0201, 0x0016, 0x29, (int) maxSetpoint) // Write max Heat Setpoint
 
     // Configure display mode
     if (prefBacklightMode == null) {
@@ -178,7 +197,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')
@@ -206,6 +225,7 @@ def refresh() {
     def cmds = []
     cmds += zigbee.readAttribute(0x0B04, 0x050D)    // Read highest power delivered
     cmds += zigbee.readAttribute(0x0B04, 0x050B)    // Read thermostat Active power
+    cmds += zigbee.readAttribute(0x0B04, 0x0508)    // Read amperage
     cmds += zigbee.readAttribute(0x0B04, 0x0505)    // Read voltage
     cmds += zigbee.readAttribute(0x0201, 0x0000)    // Read Local Temperature
     cmds += zigbee.readAttribute(0x0201, 0x0008)    // Read PI Heating State

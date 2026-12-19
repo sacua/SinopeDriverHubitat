@@ -30,6 +30,11 @@
  * v2.1.1 Bug related to floor temperature and room temperatyre (2024-12-03)
  * v2.2.0 Add max PI heating and floor/room temperature bug fix (2024-12-08)
  * v2.2.1 Library fix (2024-12-13)
+ * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
+ * v2.3.1 BacklightModes fix for G2 (2026-09-20)
+ * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ *
+ *        fix up erroneous comparison where assignment was intended.
  */
 
 metadata
@@ -99,6 +104,8 @@ metadata
         input name: 'FloorLimitMinParam', type: 'number', title:'Floor low limit (5C to 36C / 41F to 97F)', description: 'The minimum temperature limit of the floor when in ambient control mode.', range:'5..97', required: false
         input name: 'FloorLimitMaxParam', type: 'number', title:'Floor high limit (5C to 36C / 41F to 97F)', description: 'The maximum temperature limit of the floor when in ambient control mode.', range:'5..97', required: false
         input name: 'limitPIHeating', type: 'enum', title: 'Limit PI heating', description: 'Limit PI heating when DR Icon is on', options:[255: '100 (default)', 75: '75', 50: '50', 25: '25'], defaultValue: '255', required: true
+        input name: 'minSetpoint', type: 'number', title: 'Minimum Setpoint', description: 'Minumum setpoint temperature in Celsius/100, 500..3600', range: '500..3600', defaultValue: 500
+        input name: 'maxSetpoint', type: 'number', title: 'Maximum Setpoint', description: 'Maximum setpoint temperature in Celsius/100, 500..3600', range: '500..3600', defaultValue: 3000
 
         input name: 'tempChange', type: 'number', title: 'Temperature change', description: 'Minumum change of temperature reading to trigger report in Celsius/100, 5..50', range: '5..50', defaultValue: 50
         input name: 'heatingChange', type: 'number', title: 'Heating change', description: 'Minimum change in the PI heating in % to trigger power and PI heating reporting, 1..25', range: '1..25', defaultValue: 5
@@ -156,6 +163,12 @@ def configure() {
     if (energyChange == null) {
         energyChange = 10 as int
     }
+    if (minSetpoint == null) {
+        minSetpoint = 500 as int
+    }
+    if (maxSetpoint == null) {
+        maxSetpoint = 3000 as int
+    }
 
     cmds += zigbee.configureReporting(0x0201, 0x0000, 0x29, 30, 580, (int) tempChange)                  // local temperature
     cmds += zigbee.configureReporting(0x0201, 0x0008, 0x20, 59, 590, (int) heatingChange)               // PI heating demand
@@ -174,6 +187,10 @@ def configure() {
         cmds += zigbee.writeAttribute(0x0204, 0x0000, 0x30, 1)    // Wr °F on thermostat display
     }
 
+    // Configure range of heating setpoint
+    cmds += zigbee.writeAttribute(0x0201, 0x0015, 0x29, (int) minSetpoint) // Write min Heat Setpoint
+    cmds += zigbee.writeAttribute(0x0201, 0x0016, 0x29, (int) maxSetpoint) // Write max Heat Setpoint
+
     // Configure display mode
     if (prefBacklightMode == null) {
         prefBacklightMode = 'adaptive' as String
@@ -188,7 +205,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')

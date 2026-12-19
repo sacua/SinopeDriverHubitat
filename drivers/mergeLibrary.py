@@ -3,7 +3,8 @@
 """
 Created on Thursday Nov 28 20:20 2024
 
-File to be executed after updating drivers or the speudo library. It add the speudo library to all files.
+File to be executed after updating drivers or the pseudo library. It
+concatenates the pseudo library to all files.
 
 @author: samuel
 """
@@ -16,13 +17,13 @@ output_dir = os.path.join(current_dir, "mergeDrivers")
 os.makedirs(output_dir, exist_ok=True)
 
 # Path to the library file
-library_file = "speudoLibrary.groovy"
+library_file = "pseudoLibrary.groovy"
 
 # Read the content of the library file
 with open(library_file, 'r', encoding='utf-8') as lib_file:
     library_content = lib_file.read()
 
-# Process all Groovy files except 'speudoLibrary.groovy'
+# Process all Groovy files except 'pseudoLibrary.groovy'
 for filename in os.listdir(current_dir):
     if filename.endswith(".groovy") and filename != library_file:
         file_path = os.path.join(current_dir, filename)
@@ -33,7 +34,7 @@ for filename in os.listdir(current_dir):
 
         # Combine the library content with the original content
         combined_content = original_content + \
-            "\n//-- Speudo library -----------------------------------------------------------------------------------------\n" \
+            "\n//-- Pseudo library -----------------------------------------------------------------------------------------\n" \
             + library_content
 
         # Save the modified content in the 'mergeDrivers' subdirectory
