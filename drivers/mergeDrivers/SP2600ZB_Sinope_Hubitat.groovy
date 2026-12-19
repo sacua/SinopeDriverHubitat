@@ -221,6 +221,7 @@ def flash(rateToFlash) {
  *          after five attempts, and log a warning when giving up.  This avoids
  *          retrying indefinitely on a device that has left the mesh.
  *        - adjust reset of periodic cost calculations to after they've been logged.
+ * v1.3.1 Reconfigure the non re-schedule setPoint if outside of min and max setPoint (2026-12-19)
  */
 
 // Constants
@@ -918,7 +919,6 @@ def Setpoint() {
         return
     }
 
-    runIn(constSetpointRetrySeconds, 'Setpoint') //To make sure that set point temperature is always received by the device. Spaced out so as not to overload a device that is not responding
     def temperatureScale = getTemperatureScale()
     def degrees = state.setPoint
     def cmds = []
@@ -928,6 +928,18 @@ def Setpoint() {
 
     def celsius = (temperatureScale == 'C') ? degrees as Float : (fahrenheitToCelsius(degrees) as Float).round(2)
     int celsius100 = Math.round(celsius * 100)
+
+    if (minSetpoint == null) {
+        minSetpoint = 500 as int
+    }
+    if (maxSetpoint == null) {
+        maxSetpoint = 3000 as int
+    }
+
+    if (celsius100 >= minSetpoint && celsius100 <= maxSetpoint) {
+        // Retry only if the setPoint is within the configured min and max
+        runIn(constSetpointRetrySeconds, 'Setpoint') //To make sure that set point temperature is always received by the device.
+    }
 
     cmds += zigbee.writeAttribute(0x0201, 0x0012, 0x29, celsius100) //Write Heat Setpoint
 
