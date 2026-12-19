@@ -33,10 +33,12 @@
  * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
  * v2.3.1 BacklightModes fix for G2 (2026-09-20)
  * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ * v2.4.0 Fix up erroneous comparison where assignment was intended and Library fix v.1.3.0 (2026-12-19)
+ *
  */
 
 metadata {
-    definition(name: 'Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
+    definition(name: 'Sinope Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
         capability 'Thermostat'
         capability 'Configuration'
         capability 'TemperatureMeasurement'
@@ -44,6 +46,7 @@ metadata {
         capability 'Lock'
         capability 'PowerMeter'
         capability 'EnergyMeter'
+        capability 'CurrentMeter'
         capability 'VoltageMeasurement'
         capability 'Notification' // Receiving temperature notifications via RuleEngine
 
@@ -160,6 +163,7 @@ def configure() {
     cmds += zigbee.configureReporting(0x0201, 0x0008, 0x20, 59, 590, (int) heatingChange)               // PI heating demand
     cmds += zigbee.configureReporting(0x0702, 0x0000, 0x25, 59, 1799, (int) energyChange)               // Energy reading
     cmds += zigbee.configureReporting(0x0B04, 0x0505, 0x29, 30, 600, 1)                                 // Voltage
+    cmds += zigbee.configureReporting(0x0B04, 0x0508, 0x29, 30, 600)                                    // Current
     cmds += zigbee.configureReporting(0x0201, 0x0012, 0x29, 15, 302, 40)                                // occupied heating setpoint
     cmds += zigbee.configureReporting(0x0204, 0x0000, 0x30, 1, 0)                                       // temperature display mode
     cmds += zigbee.configureReporting(0x0204, 0x0001, 0x30, 1, 0)                                       // keypad lockout
@@ -193,7 +197,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')
@@ -221,6 +225,7 @@ def refresh() {
     def cmds = []
     cmds += zigbee.readAttribute(0x0B04, 0x050D)    // Read highest power delivered
     cmds += zigbee.readAttribute(0x0B04, 0x050B)    // Read thermostat Active power
+    cmds += zigbee.readAttribute(0x0B04, 0x0508)    // Read amperage
     cmds += zigbee.readAttribute(0x0B04, 0x0505)    // Read voltage
     cmds += zigbee.readAttribute(0x0201, 0x0000)    // Read Local Temperature
     cmds += zigbee.readAttribute(0x0201, 0x0008)    // Read PI Heating State
@@ -285,10 +290,10 @@ def off() {
     sendZigbeeCommands(cmds)
 }
 
-//-- Speudo library -----------------------------------------------------------------------------------------
+//-- Pseudo library -----------------------------------------------------------------------------------------
 /**
- *  Speudo library that is used with Sinope drivers
- *  Source: https://github.com/sacua/SinopeDriverHubitat/blob/main/drivers/speudoLibrary.groovy
+ *  Pseudo library that is used with Sinope drivers
+ *  Source: https://github.com/sacua/SinopeDriverHubitat/blob/main/drivers/pseudoLibrary.groovy
  *
  *  Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
  *  in compliance with the License. You may obtain a copy of the License at:
@@ -306,6 +311,23 @@ def off() {
  * v1.2.0 Add min and max heating setpoint capability (2025-11-17)
  * v1.2.1 BacklightModes fix for G2 (2026-09-20)
  * v1.2.2 Does not re-schedule setPoint if outside of min and max setPoint (2026-11-11)
+ * v1.3.0 Rockgarden customizations: (2026-12-19)
+ *        - log temperature reading only if it has changed.
+ *        - refresh outdoor temp display periodically to avoid it going blank.
+ *        - improve wording of some log messages and status descriptions
+ *        - correct filename and references to it.
+ *        - Setpoint(): retry once a minute rather than every 30 seconds, give up
+ *          after five attempts, and log a warning when giving up
+ *        - parse(): guard against a null state.localTemp, which made temperature
+ *          reporting impossible on any device installed after the 2024-11-29
+ *          "only log a changed temperature" customization
+ *        - parse(): the sensor-error ceiling is now scale-aware, and the rejected
+ *          reading is logged before being replaced
+ *        - make sure to send energy and cost statistics to log.
+ *        - Setpoint(): retry once a minute rather than every 30 seconds, give up
+ *          after five attempts, and log a warning when giving up.  This avoids
+ *          retrying indefinitely on a device that has left the mesh.
+ *        - adjust reset of periodic cost calculations to after they've been logged.
  */
 
 // Constants
@@ -320,21 +342,26 @@ import groovy.transform.Field
 @Field static final Map constThermostatCycles = [ 'short': 0x000F, 'long': 0x0384,
                                                  0x000F: 'short', 0x0384: 'long']
 
+// How hard Setpoint() tries to get a new setpoint acknowledged
+// by the device before giving up.  See Setpoint() below.
+@Field static final Integer constSetpointRetrySeconds = 60
+@Field static final Integer constSetpointMaxTries     = 5
+
 //-- Installation ----------------------------------------------------------------------------------------
 def installed() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def initialize() {
-    logInfo('installed() : running configure()')
+    logInfo('installed(): running configure()')
     configure()
     refresh()
 }
 
 def updated() {
-    logInfo('updated() : running configure()')
+    logInfo('updated(): running configure()')
     if (!state.updatedLastRanAt || now() >= state.updatedLastRanAt + 5000) {
         state.updatedLastRanAt = now()
         configure()
@@ -343,13 +370,13 @@ def updated() {
 }
 
 def uninstalled() {
-    logInfo('uninstalled() : unscheduling')
+    logInfo('uninstalled(): unscheduling')
     try {
         unschedule()
     }
     catch (errMsg)
     {
-        logError("${device.displayName} : uninstalled() - unschedule() threw an exception : ${errMsg}")
+        logError("${device.displayName}: uninstalled() - unschedule() threw an exception: ${errMsg}")
     }
 }
 
@@ -388,6 +415,7 @@ def parse(String description) {
             }
             break
 
+        // Sinope Thermostat TH1123ZB, TH1123ZB-G2, TH1124ZB, others?
         case 0x0201: // Thermostat cluster
             switch (descMap.attrInt)
             {
@@ -395,9 +423,27 @@ def parse(String description) {
                     name = 'temperature'
                     value = getTemperature(descMap.value)
                     unit = getTemperatureScale()
-                    if (value > 158) {
+                    // Use relevant temperature scale to select value
+                    // for comparison.
+                    if (value > ((getTemperatureScale() == 'C') ? 70 : 158)) {
+                        logError "Temperature reading ${value} ${unit} is out of range"
                         value = 'Sensor Error'
                     }
+                    // 2024-11-29 Sylvain Robitaille: log only if changed
+                    // 2026-08-24 Anne Bennett: state.localTemp is assigned
+                    // only inside this branch, so on a device that has never
+                    // been through it the subtraction was against null, which
+                    // throws GroovyRuntimeException (ambiguous overloading of
+                    // BigDecimal#minus).  That aborted parse() before the
+                    // temperature event was sent, so the assignment never
+                    // happened and the next report threw in the same place:
+                    // any device installed after the 2024-11-29 change could
+                    // never report its temperature at all.
+                    else if (state.localTemp == null || Math.abs(value - state.localTemp) > 0.05) {
+                        logInfo "Temperature: ${value} ${unit}"
+                        state.localTemp = value
+                    }
+
                     descriptionText = "Temperature of ${device.displayName} is at ${value}${unit}"
                     if (prefAirFloorModeParam != null) { // If floor heating device, refresh secondary temperature
                         runIn(1, refreshSecondTemp)
@@ -415,6 +461,12 @@ def parse(String description) {
                     }
                     sendEvent(name: 'heatingDemand', value: value, unit: '%', descriptionText: "${device.displayName} is heating at ${value}% of its capacity")
                     value = (value < 5) ? 'idle' : 'heating'
+                    // 2024-11-29 Sylvain Robitaille note the state change
+                    if (value != state.operatingState) {
+                        sendEvent(name: 'thermostatOperatingState', value: value, descriptionText: "${device.displayName} is ${value}")
+                        logInfo "operatingState: ${value}"
+                        state.operatingState = value
+                    }
                     break
 
                 case 0x0012:
@@ -473,6 +525,7 @@ def parse(String description) {
             }
             break
 
+        // Sinope Thermostat TH1123ZB, TH1123ZB-G2, TH1124ZB, others?
         case 0x0702:
             switch (descMap.attrInt)
             {
@@ -483,6 +536,7 @@ def parse(String description) {
             }
             break
 
+        // Sinope Thermostat TH1123ZB, TH1123ZB-G2, TH1124ZB, others?
         case 0x0B04: // Electrical cluster
             switch (descMap.attrInt)
             {
@@ -490,28 +544,28 @@ def parse(String description) {
                     name = 'voltage'
                     value = getRMSVoltage(descMap.value)
                     unit = 'V'
-                    descriptionText = "Voltage of ${device.displayName} is ${value} ${unit}"
+                    descriptionText = "${device.displayName} voltage is ${value}${unit}"
                     break
 
                 case 0x0508:
                     name = 'amperage'
                     value = getRMSCurrent(descMap.value)
                     unit = 'A'
-                    descriptionText = "Current of ${device.displayName} is ${value} ${unit}"
+                    descriptionText = "${device.displayName} current is ${value}${unit}"
                     break
 
                 case 0x050B:
                     name = 'power'
                     value = getActivePower(descMap.value)
                     unit = 'W'
-                    descriptionText = "${device.displayName} is delivering ${value}${unit}"
+                    descriptionText = "${device.displayName} power consumption is ${value}${unit}"
                     break
 
                 case 0x050D:
                     name = 'maxPower'
                     value = getActivePower(descMap.value)
                     unit = 'W'
-                    descriptionText = "The max heating power of ${device.displayName} is ${value}${unit}"
+                    descriptionText = "${device.displayName} maximum power consumption is ${value}${unit}"
                     break
 
                 default:
@@ -693,8 +747,8 @@ def energyCalculation() {
     float dailyCost = roundTwoPlaces(dailyEnergy * localCostPerKwh / 100)
 
     sendEvent(name: 'dailyEnergy', value: dailyEnergy, unit: 'kWh', descriptionText: "Total daily energy is ${dailyEnergy} kWh")
-    sendEvent(name: 'dailyCost', value: dailyCost, unit: "\$", descriptionText: "Total daily cost is ${dailyCost} \$")
-    sendEvent(name: 'energy', value: totalEnergy, unit: 'kWh', descriptionText: "Total energy is ${totalEnergy} \$")
+    sendEvent(name: 'dailyCost', value: dailyCost, unit: "\$", descriptionText: "Total daily cost is \$${dailyCost}")
+    sendEvent(name: 'energy', value: totalEnergy, unit: 'kWh', descriptionText: "Total energy is ${totalEnergy} kWh")
 }
 
 def energySecCalculation() {
@@ -727,10 +781,10 @@ def energySecCalculation() {
     sendEvent(name: 'monthlyEnergy', value: monthlyEnergy, unit: 'kWh', descriptionText: "Total monthly energy is ${monthlyEnergy} kWh")
     sendEvent(name: 'yearlyEnergy', value: yearlyEnergy, unit: 'kWh', descriptionText: "Total yearly energy is ${yearlyEnergy} kWh")
 
-    sendEvent(name: 'weeklyCost', value: weeklyCost, unit: "\$", descriptionText: "Total weekly cost is ${weeklyCost} \$")
-    sendEvent(name: 'monthlyCost', value: monthlyCost, unit: "\$", descriptionText: "Total monthly cost is ${monthlyCost} \$")
-    sendEvent(name: 'yearlyCost', value: yearlyCost, unit: "\$", descriptionText: "Total yearly cost is ${yearlyCost} \$")
-    sendEvent(name: 'cost', value: totalCost, unit: "\$", descriptionText: "Total cost is ${totalCost} \$")
+    sendEvent(name: 'weeklyCost', value: weeklyCost, unit: "\$", descriptionText: "Total weekly cost is \$${weeklyCost}")
+    sendEvent(name: 'monthlyCost', value: monthlyCost, unit: "\$", descriptionText: "Total monthly cost is \$${monthlyCost}")
+    sendEvent(name: 'yearlyCost', value: yearlyCost, unit: "\$", descriptionText: "Total yearly cost is \$${yearlyCost}")
+    sendEvent(name: 'cost', value: totalCost, unit: "\$", descriptionText: "Total cost is \$${totalCost}")
 }
 
 def resetEnergyOffset(text) {
@@ -749,11 +803,14 @@ def resetEnergyOffset(text) {
 }
 
 def resetDailyEnergy() {
-    state.dailyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.dailyEnergy == null) {
+        state.dailyEnergy = 0 as BigInteger
+    }
     float dailyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.dailyEnergy) / 1000)
     float dailyCost = roundTwoPlaces(dailyEnergy * localCostPerKwh / 100)
     state.yesterdayEnergy = device.currentValue('dailyEnergy')
@@ -762,14 +819,21 @@ def resetDailyEnergy() {
     sendEvent(name: 'yesterdayCost', value: yesterdayCost, unit: "\$")
     sendEvent(name: 'dailyEnergy', value: dailyEnergy, unit: 'kWh')
     sendEvent(name: 'dailyCost', value: dailyCost, unit: "\$")
+    logInfo "dailyEnergy: ${dailyEnergy} kWh; dailyCost: \$${dailyCost}"
+
+    // this is the reset;
+    state.dailyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetWeeklyEnergy() {
-    state.weeklyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.weeklyEnergy == null) {
+        state.weeklyEnergy = 0 as BigInteger
+    }
     float weeklyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.weeklyEnergy) / 1000)
     float weeklyCost = roundTwoPlaces(weeklyEnergy * localCostPerKwh / 100)
     state.lastWeekEnergy = device.currentValue('weeklyEnergy')
@@ -778,14 +842,21 @@ def resetWeeklyEnergy() {
     sendEvent(name: 'lastWeekCost', value: lastWeekCost, unit: "\$")
     sendEvent(name: 'weeklyEnergy', value: weeklyEnergy, unit: 'kWh')
     sendEvent(name: 'weeklyCost', value: weeklyCost, unit: "\$")
+    logInfo "weeklyEnergy: ${weeklyEnergy} kWh; weeklyCost: \$${weeklyCost}"
+
+    // this is the reset;
+    state.weeklyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetMonthlyEnergy() {
-    state.monthlyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.monthlyEnergy == null) {
+        state.monthlyEnergy = 0 as BigInteger
+    }
     float monthlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.monthlyEnergy) / 1000)
     float monthlyCost = roundTwoPlaces(monthlyEnergy * localCostPerKwh / 100)
     state.lastMonthEnergy = device.currentValue('monthlyEnergy')
@@ -794,14 +865,21 @@ def resetMonthlyEnergy() {
     sendEvent(name: 'lastMonthCost', value: lastMonthCost, unit: "\$")
     sendEvent(name: 'monthlyEnergy', value: monthlyEnergy, unit: 'kWh')
     sendEvent(name: 'monthlyCost', value: monthlyCost, unit: "\$")
+    logInfo "monthlyEnergy: ${monthlyEnergy} kWh; monthlyCost: \$${monthlyCost}"
+
+    // this is the reset;
+    state.monthlyEnergy = state.energyValue + state.offsetEnergy
 }
 
 def resetYearlyEnergy() {
-    state.yearlyEnergy = state.energyValue + state.offsetEnergy
     if (energyPrice == null) {
         energyPrice = 9.38 as float
     }
     localCostPerKwh = energyPrice as float
+
+    if (state.yearlyEnergy == null) {
+        state.yearlyEnergy = 0 as BigInteger
+    }
     float yearlyEnergy = roundTwoPlaces((state.energyValue + state.offsetEnergy - state.yearlyEnergy) / 1000)
     float yearlyCost = roundTwoPlaces(yearlyEnergy * localCostPerKwh / 100)
     state.lastYearEnergy = device.currentValue('yearlyEnergy')
@@ -810,6 +888,10 @@ def resetYearlyEnergy() {
     sendEvent(name: 'lastYearCost', value: lastYearCost, unit: "\$")
     sendEvent(name: 'yearlyEnergy', value: yearlyEnergy, unit: 'kWh')
     sendEvent(name: 'yearlyCost', value: yearlyCost, unit: "\$")
+    logInfo "yearlyEnergy: ${yearlyEnergy} kWh; yearlyCost: \$${yearlyCost}"
+
+    // this is the reset; move to *after* calculation and logging
+    state.yearlyEnergy = state.energyValue + state.offsetEnergy
 }
 
 //-- Thermostat specific function-------------------------------------------------------------------------
@@ -928,27 +1010,36 @@ def setHeatingSetpoint(preciseDegrees) {
     }
 }
 
+// Limit retries to get acknowledgement of new heatingSetpoint. so a
+// device that has left the mesh is not retried indefinitely.
 def Setpoint() {
-    if (state.setPoint != device.currentValue('heatingSetpoint')) {
-        def temperatureScale = getTemperatureScale()
-        def degrees = state.setPoint
-        def cmds = []
-
-        logInfo("setHeatingSetpoint(${degrees}:${temperatureScale})")
-        state.setTemperatureTypeDigital = true
-
-        def celsius = (temperatureScale == 'C') ? degrees as Float : (fahrenheitToCelsius(degrees) as Float).round(2)
-        int celsius100 = Math.round(celsius * 100)
-
-        cmds += zigbee.writeAttribute(0x0201, 0x0012, 0x29, celsius100) //Write Heat Setpoint
-
-        // Submit zigbee commands
-        sendZigbeeCommands(cmds)
-
-        if (celsius100 >= minSetpoint && celsius100 <= maxSetpoint) {
-            runIn(30, 'Setpoint') //To make sure that set point temperature is always received by the device. 30 seconds to not overload in case of power outage when device is not responding
-        }
+    if (state.setPoint == device.currentValue('heatingSetpoint')) {
+        state.setPointTries = 0
+        return
     }
+
+    state.setPointTries = (state.setPointTries ?: 0) + 1
+    if (state.setPointTries > constSetpointMaxTries) {
+        logWarn("setHeatingSetpoint(${state.setPoint}): device did not acknowledge the new setpoint after ${constSetpointMaxTries} attempts; giving up")
+        state.setPointTries = 0
+        return
+    }
+
+    runIn(constSetpointRetrySeconds, 'Setpoint') //To make sure that set point temperature is always received by the device. Spaced out so as not to overload a device that is not responding
+    def temperatureScale = getTemperatureScale()
+    def degrees = state.setPoint
+    def cmds = []
+
+    logInfo("setHeatingSetpoint(${degrees}:${temperatureScale}) attempt ${state.setPointTries} of ${constSetpointMaxTries}")
+    state.setTemperatureTypeDigital = true
+
+    def celsius = (temperatureScale == 'C') ? degrees as Float : (fahrenheitToCelsius(degrees) as Float).round(2)
+    int celsius100 = Math.round(celsius * 100)
+
+    cmds += zigbee.writeAttribute(0x0201, 0x0012, 0x29, celsius100) //Write Heat Setpoint
+
+    // Submit zigbee commands
+    sendZigbeeCommands(cmds)
 }
 
 def setThermostatFanMode(fanmode) {
@@ -993,7 +1084,7 @@ def lock() {
 def deviceNotification(text) {
     if (text != null) {
         double outdoorTemp = text.toDouble()
-        def updateDescriptionText = "Received outdoor weather report : ${outdoorTemp} ${getTemperatureScale()}"
+        def updateDescriptionText = "Received outdoor temperature report: ${outdoorTemp} ${getTemperatureScale()}"
         sendEvent(name: 'outdoorTemp', value: outdoorTemp, unit: getTemperatureScale(), descriptionText: updateDescriptionText)
         logInfo(updateDescriptionText)
 
@@ -1002,11 +1093,23 @@ def deviceNotification(text) {
             outdoorTemp = fahrenheitToCelsius(outdoorTemp).toDouble()
         }
 
+        // 2024-11-29 Sylvain Robitaille
+        if (state.outdoorTemp == null || (Math.abs(outdoorTemp - state.outdoorTemp.toDouble()) > 0.05)) {
+            unschedule('refreshOutdoorTempDisplay')
+            state.outdoorTemp = outdoorTemp
+            runEvery3Hours('refreshOutdoorTempDisplay')
+        }
+
         def int outdoorTempDevice = outdoorTemp * 100  // device expects hundredths
         def cmds = []
         cmds += zigbee.writeAttribute(0xFF01, 0x0010, 0x29, outdoorTempDevice, [mfgCode: '0x119C']) //set the outdoor temperature as integer
         sendZigbeeCommands(cmds)
     }
+}
+
+// 2024-11-29 Sylvain Robitaille
+private refreshOutdoorTempDisplay() {
+    deviceNotification(state.outdoorTemp)
 }
 
 private setBacklightMode(mode = prefBacklightMode) {
@@ -1196,11 +1299,11 @@ private hex(value) {
 }
 
 private logInfo(message) {
-    if (infoEnable) log.info("${device.displayName} : ${message}")
+    if (infoEnable) log.info("${device.displayName}: ${message}")
 }
 
 private logDebug(message) {
-    if (debugEnable) log.debug("${device.displayName} : ${message}")
+    if (debugEnable) log.debug("${device.displayName}: ${message}")
 }
 
 private logError(message) {

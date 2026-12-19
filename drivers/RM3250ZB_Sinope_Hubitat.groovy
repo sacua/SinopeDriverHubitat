@@ -19,6 +19,7 @@
  * V1.5.0 Consistency between driver from RM3500ZB
  * v2.0.0 Major code cleaning - Pseudo library being used (2024-11-28)
  * v2.0.1 Remove currentMeter (not fully supported) and library fix (2024-12-11)
+ * v2.1.0 Library fix v.1.3.0 (2026-12-19)
  */
 
 metadata

@@ -33,10 +33,12 @@
  * v2.3.0 Add min and max heating setpoint capability (2025-11-17)
  * v2.3.1 BacklightModes fix for G2 (2026-09-20)
  * v2.3.2 Max heating setpoint change from 30 C to 36 C (2026-11-11)
+ * v2.4.0 Fix up erroneous comparison where assignment was intended and Library fix v.1.3.0 (2026-12-19)
+ *
  */
 
 metadata {
-    definition(name: 'Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
+    definition(name: 'Sinope Thermostat TH112xZB with energy meter', namespace: 'sacua', author: 'Samuel Cuerrier Auclair') {
         capability 'Thermostat'
         capability 'Configuration'
         capability 'TemperatureMeasurement'
@@ -44,6 +46,7 @@ metadata {
         capability 'Lock'
         capability 'PowerMeter'
         capability 'EnergyMeter'
+        capability 'CurrentMeter'
         capability 'VoltageMeasurement'
         capability 'Notification' // Receiving temperature notifications via RuleEngine
 
@@ -160,6 +163,7 @@ def configure() {
     cmds += zigbee.configureReporting(0x0201, 0x0008, 0x20, 59, 590, (int) heatingChange)               // PI heating demand
     cmds += zigbee.configureReporting(0x0702, 0x0000, 0x25, 59, 1799, (int) energyChange)               // Energy reading
     cmds += zigbee.configureReporting(0x0B04, 0x0505, 0x29, 30, 600, 1)                                 // Voltage
+    cmds += zigbee.configureReporting(0x0B04, 0x0508, 0x29, 30, 600)                                    // Current
     cmds += zigbee.configureReporting(0x0201, 0x0012, 0x29, 15, 302, 40)                                // occupied heating setpoint
     cmds += zigbee.configureReporting(0x0204, 0x0000, 0x30, 1, 0)                                       // temperature display mode
     cmds += zigbee.configureReporting(0x0204, 0x0001, 0x30, 1, 0)                                       // keypad lockout
@@ -193,7 +197,7 @@ def configure() {
 
     //Configure Clock Format
     if (prefTimeFormatParam == null) {
-        prefTimeFormatParam == '24h' as String
+        prefTimeFormatParam = '24h' as String
     }
     if (prefTimeFormatParam == '12h AM/PM') { //12h AM/PM "24h"
         logInfo('Set to 12h AM/PM')
@@ -221,6 +225,7 @@ def refresh() {
     def cmds = []
     cmds += zigbee.readAttribute(0x0B04, 0x050D)    // Read highest power delivered
     cmds += zigbee.readAttribute(0x0B04, 0x050B)    // Read thermostat Active power
+    cmds += zigbee.readAttribute(0x0B04, 0x0508)    // Read amperage
     cmds += zigbee.readAttribute(0x0B04, 0x0505)    // Read voltage
     cmds += zigbee.readAttribute(0x0201, 0x0000)    // Read Local Temperature
     cmds += zigbee.readAttribute(0x0201, 0x0008)    // Read PI Heating State
